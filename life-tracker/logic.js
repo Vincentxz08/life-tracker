@@ -1,0 +1,202 @@
+'use strict';
+/* logic.js: pure logic. Dates, formatting, the weekly evaluation and the quick-add reader.
+   Nothing here touches the page or the storage, so Node can test it alone (see tests.js). */
+
+const GYM_TYPES = ['Upper', 'Lower', 'Swimming', 'Badminton', 'Other'];
+const MOODS = ['Bad', 'Low', 'Okay', 'Good', 'Great'];
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const CATS = {
+  expense: ['Food', 'Drinks', 'Transport', 'Study', 'Laundry and home', 'Clothes and care', 'Fun', 'Health', 'Bills', 'Other'],
+  income: ['Allowance', 'Scholarship', 'Work', 'Gift', 'Other'],
+};
+const DEFAULT_GOALS = {
+  sleep: 7.5, study: 14, gym: 4, hab: 5, budget: null,
+  habits: ['Coding', 'Calculus', 'Mandarin', 'English'].map(n => ({ id: n.toLowerCase(), name: n, study: true })),
+};
+
+// Everything the screens show. app.js rebuilds it from the store.
+const S = { tab: 'today', date: '', days: {}, gym: {}, money: {}, reviews: {}, goals: DEFAULT_GOALS, timer: null, focus: null, range: 'week' };
+
+/* ---------- dates: local 'YYYY-MM-DD' strings, so they sort and compare correctly ---------- */
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const add = (s, n) => { const d = parse(s); d.setDate(d.getDate() + n); return iso(d); };
+const today = () => iso(new Date());
+const weekday = s => (parse(s).getDay() + 6) % 7; // Monday is 0
+const monday = s => add(s, -weekday(s));
+const DM = { day: 'numeric', month: 'short' };
+const nice = (s, o = { weekday: 'short', day: 'numeric', month: 'short' }) => parse(s).toLocaleDateString('en-GB', o);
+S.date = today();
+
+/* ---------- small helpers ---------- */
+const nt = n => 'NT$' + Math.round(n).toLocaleString('en-US');
+const sum = (a, f = x => x) => a.reduce((t, x) => t + (+f(x) || 0), 0);
+const tidy = h => Math.max(0, Math.round(h * 100) / 100);
+const dur = h => { const m = Math.round(h * 60), a = Math.floor(m / 60), b = m % 60; return a ? a + 'h' + (b ? String(b).padStart(2, '0') : '') : b + 'm'; }; // 1.5 -> 1h30
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7).padEnd(5, '0'); // creation time first, see docKey
+const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const byNew = (a, b) => (a.date === b.date ? (b.at || 0) - (a.at || 0) : a.date < b.date ? 1 : -1);
+const list = (o, ok = () => true) => Object.values(o).filter(ok).sort(byNew);
+const inWeek = mon => { const end = add(mon, 6); return x => x.date >= mon && x.date <= end; };
+const tally = a => Object.entries(a.reduce((o, m) => { o[m.cat] = (o[m.cat] || 0) + (+m.amount || 0); return o; }, {})).sort((x, y) => y[1] - x[1]);
+const isStudy = h => h.study ?? DEFAULT_GOALS.habits.some(d => d.id === h.id);
+const isLogged = d => !!d && (d.sleep != null || d.mood != null || d.weight != null || !!d.note || d.study > 0 || Object.values(d.habits || {}).some(Boolean));
+const nextType = () => (list(S.gym, x => x.type === 'Upper' || x.type === 'Lower')[0]?.type === 'Upper' ? 'Lower' : 'Upper'); // upper and lower take turns
+const rank = kind => { // categories, most used first
+  const n = {};
+  for (const m of Object.values(S.money)) if (m.kind === kind) n[m.cat] = (n[m.cat] || 0) + 1;
+  return [...CATS[kind]].sort((a, b) => (n[b] || 0) - (n[a] || 0));
+};
+
+/* ---------- weekly evaluation: the same entries always give the same score ---------- */
+function facts(mon, to = 6) { // to = last weekday counted
+  const g = S.goals, t = today(), end = add(mon, to), ok = x => x.date >= mon && x.date <= end;
+  const days = Object.values(S.days).filter(d => ok(d) && isLogged(d)), gym = Object.values(S.gym).filter(ok), money = Object.values(S.money).filter(ok);
+  let elapsed = 0;
+  for (let i = 0; i <= to; i++) { const d = add(mon, i); if (d < t || (d === t && isLogged(S.days[d]))) elapsed++; }
+  const slept = days.filter(d => d.sleep != null), weighed = days.filter(d => d.weight).sort(byNew), spent = money.filter(m => m.kind === 'expense');
+  return {
+    mon, elapsed, part: Math.max(elapsed, 1) / 7, logged: days.length,
+    sleepN: slept.length, sleep: slept.length ? sum(slept, d => d.sleep) / slept.length : null,
+    study: sum(days, d => d.study), subj: g.habits.filter(isStudy).map(h => ({ name: h.name, h: sum(days, d => d.subj?.[h.id]) })),
+    gym: gym.length, mins: sum(gym, x => x.mins),
+    spent: sum(spent, m => m.amount), spendN: spent.length, income: sum(money, m => (m.kind === 'income' ? m.amount : 0)), cats: tally(spent),
+    habits: g.habits.map(h => ({ id: h.id, name: h.name, done: days.filter(d => d.habits?.[h.id]).length })),
+    mood: days.filter(d => d.mood).map(d => MOODS[d.mood - 1]),
+    weight: weighed.length > 1 ? weighed[0].weight - weighed[weighed.length - 1].weight : null,
+    notes: days.filter(d => d.note).map(d => ({ date: d.date, note: d.note })),
+  };
+}
+
+function evaluate(mon) {
+  // While a week is still running, compare it with the same weekdays of the week before.
+  const g = S.goals, to = mon === monday(today()) ? weekday(today()) : 6, f = facts(mon), p = facts(add(mon, -7), to);
+  const need = Math.min(3, Math.max(f.elapsed, 1)), pct = x => Math.round(Math.min(1, Math.max(0, x)) * 100), areas = [];
+  const then = to < 6 ? 'at this point the week before.' : 'the week before.';
+  const vs = (a, b, unit, less = 'less') => (Math.abs(a - b) < 0.05 ? ` Same as ${then}` : ` ${unit(Math.abs(a - b))} ${a > b ? 'more' : less} than ${then}`);
+  const enough = f.logged > 0 && f.logged >= need, habitGoal = g.hab * f.part;
+  const weak = [...f.habits].sort((a, b) => a.done - b.done)[0], parts = f.subj.filter(x => x.h > 0).sort((a, b) => b.h - a.h), low = [...f.subj].sort((a, b) => a.h - b.h)[0];
+
+  areas.push({ k: 'Habits', h: weak?.id, s: enough && f.habits.length ? pct(sum(f.habits, h => Math.min(1, h.done / habitGoal)) / f.habits.length) : null,
+    t: f.habits.map(h => `${h.name} ${h.done}`).join(', ') + ` days. Goal: ${g.hab} days each per week.`,
+    a: weak ? `${weak.name} was your weakest habit (${plural(weak.done, 'day')}). Do it right after something you already do every day, even for 15 minutes.` : '' });
+  areas.push({ k: 'Sleep', s: f.sleepN >= need ? pct(f.sleep / g.sleep) : null,
+    t: f.sleep == null ? 'No sleep logged.' : `${dur(f.sleep)} a night on average, goal ${dur(g.sleep)}.` + (p.sleep != null ? vs(f.sleep, p.sleep, dur) : ''),
+    a: f.sleep != null ? `You are ${Math.max(5, Math.round((g.sleep - f.sleep) * 12) * 5)} minutes a night under your goal. Move bedtime earlier by that much before you change anything else.` : '' });
+  areas.push({ k: 'Study', s: enough ? pct(f.study / (g.study * f.part)) : null,
+    t: `${dur(f.study)} in total${parts.length ? ' (' + parts.map(x => x.name + ' ' + dur(x.h)).join(', ') + ')' : ''}, goal ${dur(g.study)} a week.` + (p.study ? vs(f.study, p.study, dur) : ''),
+    a: `Your goal needs about ${dur(g.study / 7)} a day; you averaged ${dur(f.study / Math.max(f.elapsed, 1))}.${parts.length && low ? ` ${low.name} got the least time (${dur(low.h)}).` : ''} Start the timer at the same hour every day.` });
+  areas.push({ k: 'Gym and sport', s: f.logged || f.gym ? pct(f.gym / (g.gym * f.part)) : null,
+    t: `${f.gym} of ${plural(g.gym, 'workout')}, ${plural(f.mins, 'minute')}.` + (p.gym ? vs(f.gym, p.gym, x => plural(x, 'workout'), 'fewer') : ''),
+    a: `You were ${plural(Math.max(1, Math.ceil(g.gym * f.part - f.gym)), 'workout')} short. Choose the exact days before the week starts, and keep them.` });
+  const limit = g.budget ? g.budget * f.part : 0, top = f.cats[0];
+  areas.push({ k: 'Spending', s: g.budget && f.spendN ? pct(1 - Math.max(0, f.spent / limit - 1)) : null,
+    t: (f.spendN ? `${nt(f.spent)} spent` + (g.budget ? `, limit ${nt(g.budget)} a week.` : '.') + (p.spendN ? vs(f.spent, p.spent, nt) : '') : 'No spending logged.') + (g.budget ? '' : ' Set a weekly limit in Money to score this.'),
+    a: top ? `You are spending faster than your limit allows. ${top[0]} is the biggest part: ${nt(top[1])}, ${Math.round((top[1] / f.spent) * 100)}% of the total. Cut there first.` : '' });
+
+  const scored = areas.filter(a => a.s != null);
+  return { f, p, need, areas, score: scored.length >= 2 ? Math.round(sum(scored, a => a.s) / scored.length) : null, fix: scored.filter(a => a.s < 85).sort((a, b) => a.s - b.s).slice(0, 3) };
+}
+
+// Where the chosen focus stands in one week.
+function metric(focus, f) {
+  const g = S.goals;
+  if (!focus) return null;
+  if (focus.k === 'Habits') { const h = f.habits.find(x => x.id === focus.h); return h && { name: h.name, text: `${h.done} of ${plural(g.hab, 'day')}`, r: h.done / g.hab }; }
+  if (focus.k === 'Sleep') return { name: 'Sleep', text: f.sleep == null ? 'not logged yet' : `${dur(f.sleep)} a night, goal ${dur(g.sleep)}`, r: (f.sleep || 0) / g.sleep };
+  if (focus.k === 'Study') return { name: 'Study', text: `${dur(f.study)} of ${dur(g.study)}`, r: f.study / g.study };
+  if (focus.k === 'Spending') return { name: 'Spending', text: nt(f.spent) + (g.budget ? ' of ' + nt(g.budget) : ''), r: g.budget ? f.spent / g.budget : 0 };
+  return { name: 'Gym and sport', text: `${f.gym} of ${plural(g.gym, 'workout')}`, r: f.gym / g.gym };
+}
+
+/* ---------- quick add: one typed line in, a list of entries out ---------- */
+const CJK = /[\u4e00-\u9fff]/;
+const WORDS = {
+  Food: 'food eat meal breakfast brunch lunch dinner supper snack rice noodle bento bread fruit egg chicken toast cake seveneleven familymart makan sarapan nasi mie roti ayam 早餐 午餐 晚餐 便當 宵夜 飯 麵',
+  Drinks: 'drink coffee tea boba milk juice water kopi teh susu minum 咖啡 奶茶 茶 飲料',
+  Transport: 'transport bus mrt metro train taxi uber ubike youbike bike scooter gas hsr ticket kereta bensin 公車 捷運 火車 高鐵 計程車',
+  Study: 'study book pen print printing copy notebook course tutor class lesson stationery buku 書 影印 文具',
+  'Laundry and home': 'laundry soap detergent tissue dorm home cleaning cuci sabun 洗衣 衛生紙',
+  'Clothes and care': 'clothes shirt pants shoe jacket haircut skincare shampoo perfume baju celana sepatu 理髮 衣服',
+  Fun: 'fun movie game netflix spotify steam party karaoke ktv court racket shuttlecock pool 電影 遊戲',
+  Health: 'health gym membership doctor medicine vitamin clinic dentist protein obat dokter 藥 醫生',
+  Bills: 'bill phone internet rent tuition sim pulsa 電話費 房租',
+  Allowance: 'allowance 零用錢', Scholarship: 'scholarship beasiswa 獎學金', Work: 'work salary wage gaji 薪水', Gift: 'gift angpao 紅包', Other: 'other',
+};
+const DICT = new Map(Object.entries(WORDS).flatMap(([c, w]) => w.split(' ').map(x => [x, c])));
+const SPORT = { upper: 'Upper', push: 'Upper', pull: 'Upper', lower: 'Lower', legs: 'Lower', leg: 'Lower', swim: 'Swimming', swimming: 'Swimming', renang: 'Swimming', '游泳': 'Swimming', badminton: 'Badminton', bulutangkis: 'Badminton', '羽球': 'Badminton', '羽毛球': 'Badminton', run: 'Other', running: 'Other', workout: '', gym: '', '健身': '' }; // '' = the next one in the rotation
+const INCOME = ['income', 'received', 'salary', 'allowance', 'scholarship', 'gaji', 'beasiswa', '薪水', '獎學金', '零用錢'];
+const TIME = /(\d+(?:\.\d+)?)\s*(?:(?:hours?|hrs?|h|jam)(?![a-z])|小時)(?:\s*(\d{1,2})(?!\d)\s*(?:(?:minutes?|mins?|m|menit)(?![a-z])|分鐘?)?)?|(\d+(?:\.\d+)?)\s*(?:(?:minutes?|mins?|m|menit)(?![a-z])|分鐘?)|(\d{1,2}):(\d{2})/;
+const FILL = /\b(?:h|hrs?|hours?|m|mins?|minutes?|jam|menit|for|of|the|and|with|done|finished|selesai|session|training|today|stud(?:y|ied)|learn(?:ing|ed)?|belajar|practice|latihan|day|body|workout|gym)\b|小時|分鐘|學|讀書|完成/g;
+const PLAN = /\b(?:exam|quiz|test|deadline|due|meeting|homework|assignment|ujian|tugas|on|at|by|until)\b|考試|作業/;
+
+// What stays after the known word, times and filler are removed. '' means every word was understood.
+const leftover = (l, key) => l.replace(key, ' ').replace(TIME, ' ').replace(/\d+(?:\.\d+)?/g, ' ').replace(FILL, ' ').replace(/[^\p{L}]+/gu, '');
+// "calc" finds Calculus and "code" finds Coding.
+const near = (x, n) => { if (x.length < 3 || /\d/.test(x)) return false; let i = 0; while (i < x.length && x[i] === n[i]) i++; return i >= 3 && i >= x.length - 1; };
+function findHabit(l, words) {
+  for (const h of S.goals.habits) { const n = h.name.toLowerCase(); if (l.includes(n)) return [h, n]; }
+  for (const h of S.goals.habits) for (const x of words) if (near(x, h.name.toLowerCase())) return [h, x];
+  return [];
+}
+function category(l, words, kind) {
+  for (const x of words) { const c = DICT.get(x) || DICT.get(x.replace(/s$/, '')); if (c && CATS[kind].includes(c)) return c; }
+  for (const [k, c] of DICT) if (CJK.test(k) && l.includes(k) && CATS[kind].includes(c)) return c;
+  return undefined;
+}
+const learned = (note, kind) => list(S.money, m => m.kind === kind && m.note && m.note.toLowerCase() === note.toLowerCase())[0]?.cat; // your own last choice wins
+
+function readOne(s) {
+  const l = s.toLowerCase().replace(/\b7-?(?:11|eleven)\b/, 'seveneleven'), words = l.split(/[^\p{L}\p{N}]+/u).filter(Boolean), nums = l.match(/\d+(?:\.\d+)?/g) || [], n = +nums[0];
+  const has = x => (CJK.test(x) ? l.includes(x) : words.includes(x)), any = a => a.some(has);
+  const t = l.match(TIME), hours = !t ? null : t[1] ? +t[1] + (+t[2] || 0) / 60 : t[3] ? t[3] / 60 : +t[4] + t[5] / 60;
+  const time = hours ?? (nums.length ? (n <= 12 ? n : n <= 180 ? n / 60 : null) : null); // a bare "2" is hours, a bare "45" is minutes
+  const cash = /\$|元|塊|\b(?:nt|ntd|twd)\b|\bnt\d|\dntd?\b/.test(l), plus = l[0] === '+' || any(INCOME);
+
+  if (!cash && !plus) {
+    if (any(['sleep', 'slept', 'tidur', '睡']) && nums.length) { const v = hours ?? n; if (v > 0 && v <= 24) return { k: 'sleep', v }; }
+    if ((any(['weight', 'berat', '體重']) || /^\d+(?:\.\d+)?\s*kg$/.test(l)) && n >= 25 && n <= 250) return { k: 'weight', v: n };
+    const mood = MOODS.findIndex(m => words.includes(m.toLowerCase()) || (m === 'Okay' && words.includes('ok')));
+    if (mood >= 0 && !nums.length && (any(['mood', 'feeling']) || words.length === 1)) return { k: 'mood', v: mood + 1 };
+    const sport = Object.keys(SPORT).find(has);
+    if (sport && !leftover(l, sport)) {
+      const type = SPORT[sport] || nextType(), mins = hours != null ? hours * 60 : nums.length ? (n <= 5 ? n * 60 : n) : list(S.gym, x => x.type === type)[0]?.mins || 60;
+      if (mins >= 5 && mins <= 300) return { k: 'gym', type, mins: Math.round(mins) };
+    }
+    const [h, key] = findHabit(l, words);
+    if (h && !leftover(l, key)) {
+      if (!nums.length) return { k: 'habit', id: h.id, name: h.name };
+      if (time > 0 && time <= 16) return { k: isStudy(h) ? 'study' : 'habit', id: h.id, name: h.name, v: time };
+    }
+    if (any(['study', 'studied', 'belajar', '讀書']) && !leftover(l, '') && time > 0 && time <= 16) return { k: 'study', id: null, name: 'Study', v: time };
+  }
+
+  const kind = plus ? 'income' : 'expense', marked = l.match(/(?:nt\$?|\$|twd)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:nt\$?|ntd|twd|元|塊)/);
+  const amount = marked ? marked[1] || marked[2] : nums.length ? (/^\+?\s*\d/.test(l) && n >= 10 ? nums[0] : nums[nums.length - 1]) : null;
+  if (amount && +amount > 0 && +amount < 1e7) {
+    let used = false;
+    let note = s.split(/\s+/).map(x => { if (!used && x.includes(amount)) { used = true; x = x.replace(amount, '').replace(/^\+|nt\$?|\$|元|塊|twd/gi, ''); } return x; })
+      .filter(x => x && !/^(?:\+|nt\$?|ntd|twd|\$|元|塊|income|received)$/i.test(x)).join(' ').slice(0, 200);
+    const known = note && (learned(note, kind) || category(l, words, kind));
+    if (known || cash || plus || !PLAN.test(l)) {
+      const cat = known || (note || plus ? 'Other' : null); // null: ask which category
+      if (cat && note.toLowerCase() === cat.toLowerCase()) note = '';
+      return { k: 'money', kind, amount: +amount, cat, note };
+    }
+  }
+  return { k: 'note', text: s };
+}
+
+function readLine(text) {
+  const y = /\b(?:yesterday|kemarin)\b|昨天/i, was = y.test(text), t = text.replace(y, ' ').replace(/(\d),(\d{3})(?!\d)/g, '$1$2');
+  return { date: was ? add(today(), -1) : S.date, list: t.split(/[,;\n，、；]/).map(s => s.trim()).filter(Boolean).map(readOne) };
+}
+
+const label = a => ({
+  sleep: () => 'Sleep ' + dur(a.v), weight: () => `Weight ${a.v} kg`, mood: () => 'Mood: ' + MOODS[a.v - 1], study: () => `${a.name} +${dur(a.v)}`,
+  habit: () => a.name + ' done', gym: () => `${a.type}, ${a.mins} min`, note: () => 'Note: ' + a.text,
+  money: () => `${a.cat || rank('expense')[0]} ${a.kind === 'income' ? '+' : ''}${nt(a.amount)}${a.note ? ', ' + a.note : ''}`,
+})[a.k]();
+
+if (typeof module !== 'undefined') module.exports = { S, DEFAULT_GOALS, iso, parse, add, today, weekday, monday, tidy, dur, uid, sum, isLogged, facts, evaluate, metric, readLine, label };
