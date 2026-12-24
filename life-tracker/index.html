@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Life Tracker</title>
+<meta name="description" content="To-dos, habits, courses with their exams and tasks, gym and money, with a score for every week. Works offline and syncs when online.">
+<!-- Only this app's own files may run, and the only outside address it may talk to is GitHub, for sync. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self' https://api.github.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#181b21" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="logo-192.png">
+<link rel="apple-touch-icon" href="logo-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="w">
+    <div class="top"><button id="prev" aria-label="Previous week">‹</button><div><h1 id="title">This week</h1><span id="sub" role="status"></span></div><button id="next" aria-label="Next week">›</button></div>
+    <div id="days"></div>
+  </div>
+</header>
+
+<div id="qa"><div class="w">
+  <form id="qf"><input id="q" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" maxlength="300" placeholder="36 breakfast, calculus 1h" aria-label="Quick add: type what you did or spent"><button class="go">Add</button></form>
+  <div id="qp" class="strip" aria-live="polite"></div>
+  <div id="run" class="row tint" hidden><b id="runt"></b><span class="row"><button type="button" class="go" id="stop">Stop</button><button type="button" id="drop">Discard</button></span></div>
+  <div id="restbar" class="row tint" hidden><b id="restt"></b><span class="row"><button type="button" id="restadd">+15 s</button><button type="button" class="go" id="reststop">Stop</button></span></div>
+  <p id="msg" role="status" hidden></p>
+</div></div>
+<div class="w">
+  <div id="banner" class="row tint" hidden><span>Install this app on your device.</span><span class="row"><button type="button" class="go" data-install="1">Install</button><button type="button" id="nobanner" aria-label="Hide">×</button></span></div>
+  <div id="again" class="strip" hidden></div>
+</div>
+
+<main id="main" class="w" hidden>
+<div id="v-today" class="v">
+<div id="kpis"></div>
+<div class="cols">
+  <div class="col">
+    <section class="p"><div class="row head"><h2 id="todoh">To-do</h2><span class="soft" id="todon"></span></div><div id="todos"></div>
+      <form id="todof" class="add"><input id="todonew" maxlength="200" autocomplete="off" enterkeyhint="done" required placeholder="Buy soap tomorrow" aria-label="New to-do"><button>Add</button></form>
+      <div id="later"></div></section>
+    <section class="p last"><label>Notes<textarea id="note" rows="2" maxlength="1000" placeholder="Slept late, exam on Friday…"></textarea></label></section>
+  </div>
+  <div class="col">
+    <section class="p"><div class="row head"><h2 id="dayname">Habits</h2><span class="soft" id="daystudy"></span></div><div id="habits"></div><div class="mode"><span class="soft">Timer</span><div class="chips" id="tmode"></div></div></section>
+    <section class="p"><h2>Study deadlines</h2><div id="soon"></div></section>
+  </div>
+</div>
+</div>
+
+<div id="v-tasks" class="v cols" hidden>
+  <div class="col">
+    <section class="p"><div class="row"><h2>Courses</h2><button type="button" class="link" id="cweek"></button></div>
+      <div class="chips" id="cterms"></div><div id="cbar"></div>
+      <p class="soft" id="chint">Open a course to add its exams and tasks.</p>
+      <div id="clist"></div>
+      <div class="chips foot"><button type="button" id="cadd">Add course</button><button type="button" id="cimp">Import from iLearn</button></div></section>
+  </div>
+  <div class="col">
+    <section class="p" id="nextexam" hidden></section>
+    <section class="p"><div class="row head"><h2 id="sweek">Study time this week</h2><b id="stotal"></b></div><div id="stime"></div></section>
+  </div>
+</div>
+
+<div id="v-gym" class="v cols" hidden>
+  <div class="col"><section class="p"><h2 id="gymh">Workout</h2>
+    <div class="chips" id="gtypes"></div>
+    <div id="exs"></div>
+    <form id="exf" class="add"><input id="exnew" maxlength="60" list="names" autocomplete="off" required placeholder="New exercise" aria-label="Name of the new exercise"><button>Add</button></form><datalist id="names"></datalist>
+    <form id="gymf" class="gap foot">
+      <div class="two"><label>Minutes<input id="gmins" type="number" inputmode="numeric" min="1" max="600" required></label><label>Date<input id="gdate" type="date" required></label></div>
+      <label>Note<input id="gnote" maxlength="300" placeholder="Optional"></label>
+      <div class="row"><button class="go" id="gsave">Log workout</button><span class="soft" id="gsaved">Logged. Changes are saved at once.</span><button type="button" class="link" id="gdel">Delete</button></div>
+    </form></section></div>
+  <div class="col">
+    <section class="p"><h2>Exercise progress</h2><div id="plist"></div></section>
+    <section class="p"><h2>Workouts logged</h2><div id="glist"></div></section>
+  </div>
+</div>
+
+<div id="v-money" class="v cols" hidden>
+  <div class="col"><section class="p"><div class="chips" id="ranges"></div><h2 id="mleft"></h2>
+    <div id="msum"></div></section></div>
+  <div class="col">
+    <section class="p"><h2 id="moneyh">Add money</h2><form id="monf" class="gap">
+      <div class="chips" id="kinds"></div>
+      <div class="two"><label>Amount (NT$)<input id="mamt" type="number" inputmode="decimal" min="0.01" step="any" required></label><label>Date<input id="mdate" type="date" required></label></div>
+      <div><b>Category</b><div class="chips" id="mcats"></div></div>
+      <label>Note<input id="mnote" maxlength="200" placeholder="Lunch, bus card…"></label>
+      <div class="chips"><button class="go">Save entry</button><button type="button" id="mcancel" hidden>Cancel edit</button></div>
+    </form></section>
+    <section class="p"><h2>Entries</h2><div id="mlist"></div></section>
+  </div>
+</div>
+
+<div id="v-week" class="v cols" hidden>
+  <div class="col"><section class="p"><p id="score"></p><p id="verdict"></p><div id="areas"></div></section></div>
+  <div class="col">
+    <section class="p"><h2>What to fix next</h2><p class="soft" id="fstat"></p><ol id="fix"></ol></section>
+    <section class="p"><h2>Last 8 weeks</h2><div id="trend"></div></section>
+    <section class="p"><h2>Streaks</h2><div id="streaks"></div></section>
+    <section class="p"><h2>Claude's review</h2><p id="review" hidden></p><p class="soft">Copy this week's numbers and paste them into a chat with Claude to get a written review.</p><button type="button" class="go" id="ask">Copy this week for Claude</button></section>
+  </div>
+</div>
+
+<div id="v-goals" class="v cols" hidden>
+  <div class="col">
+    <section class="p"><h2>Weekly goals</h2><p class="soft">Your week is scored against these numbers, so make them yours.</p><form id="goalf" class="gap">
+      <div class="two"><label>Sleep per night (h)<input id="o-sleep" type="number" inputmode="decimal" step=".5" min="1" max="14" required></label><label>Study per week (h)<input id="o-study" type="number" inputmode="decimal" step=".5" min="0.5" max="112" required></label>
+      <label>Workouts per week<input id="o-gym" type="number" inputmode="numeric" min="1" max="14" required></label><label>Days per habit<input id="o-hab" type="number" inputmode="numeric" min="1" max="7" required></label></div>
+      <div><b>Habits</b><p class="soft">Tick Study to log hours and use the timer for it.</p><div id="habf"></div><button type="button" id="addhab">Add habit</button></div>
+      <div><button class="go">Save goals</button></div>
+    </form></section>
+  </div>
+  <div class="col">
+    <section class="p"><h2>Sync phone and laptop</h2><p class="soft" id="synct"></p>
+      <div id="syncon" class="chips" hidden><button type="button" class="go" id="syncnow">Sync now</button><button type="button" id="syncoff">Turn off here</button></div>
+      <form id="syncf" class="gap" hidden>
+        <label>Your GitHub username<input id="gh-owner" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" pattern="[A-Za-z0-9\-]+" title="Letters, numbers and hyphens only" required></label>
+        <ol>
+          <li><a id="gh-repo" target="_blank" rel="noopener">Create the private data repo</a>, once. Press Create repository.</li>
+          <li><a id="gh-token" target="_blank" rel="noopener">Create a token</a> on each device. Under Repository access choose <b>Only select repositories</b> and pick <b>life-tracker-data</b>, then press Generate token.</li>
+          <li>Paste the token here. It stays on this device.</li>
+        </ol>
+        <label>Token<input id="gh-pat" type="password" autocomplete="off" required placeholder="github_pat_…"></label>
+        <div><button class="go" id="gh-go">Connect</button></div>
+      </form></section>
+    <section class="p"><h2>App and data</h2><p class="soft">Coming from the online tracker? Download your data there, then import the file here.</p><div class="chips"><button type="button" class="go" id="inst" data-install="1" hidden>Install app</button><button type="button" id="dl">Download my data</button><button type="button" id="up">Import a file</button><input id="file" type="file" hidden></div></section>
+    <section class="p"><h2>What quick add understands</h2><p>Put commas between entries and add them all at once.</p><ul>
+      <li><b>36</b> or <b>80 lunch</b> for spending</li><li><b>+5000 allowance</b> for income</li><li><b>sleep 7</b> for the night</li><li><b>coding 1h30</b> or <b>logic design 45m</b> for study</li><li><b>upper 60</b>, <b>swim 45</b> for workouts</li><li><b>todo laundry sunday, buy soap</b> for your to-do list</li><li><b>exam calculus 28 dec</b> or <b>task essay friday</b> for study deadlines</li><li><b>yesterday 90 dinner</b> for the day before</li><li>Anything else is saved as a note.</li></ul></section>
+  </div>
+</div>
+</main>
+
+<nav aria-label="Sections"><div id="tabs"></div></nav>
+<dialog id="todod" aria-labelledby="todoeh"><form id="todoef" class="gap">
+  <div class="row"><h2 id="todoeh">Edit to-do</h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <label>Title<input id="otitle" maxlength="120" required autocomplete="off"></label>
+  <label>Date<input id="oday" type="date" required></label>
+  <div><b>Repeat</b><div class="chips" id="oreps"></div></div>
+  <p class="msg" role="status" hidden></p>
+  <div class="row"><button class="go">Save</button><button type="button" class="link" id="odel">Delete</button></div>
+</form></dialog>
+<dialog id="taskd" aria-labelledby="taskh"><form id="taskf" class="gap">
+  <div class="row"><h2 id="taskh"></h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <label>Title<input id="ttitle" maxlength="120" required autofocus autocomplete="off"></label>
+  <label>Date<input id="tdue" type="date"></label>
+  <label>Course<select id="tcourse"></select></label>
+  <div class="chips" id="ttypes"></div>
+  <p class="msg" role="status" hidden></p>
+  <div class="row"><button class="go">Save</button><button type="button" class="link" id="tdel">Delete</button></div>
+</form></dialog>
+<dialog id="coursed" aria-labelledby="courseh"><form id="coursef" class="gap">
+  <div class="row"><h2 id="courseh"></h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <label>Name<input id="cname" maxlength="80" required autocomplete="off" placeholder="Calculus 2"></label>
+  <label>Name in iLearn<input id="cilearn" maxlength="80" autocomplete="off" placeholder="Optional, helps the import match"></label>
+  <div class="two"><label>Teacher<input id="cteacher" maxlength="60" autocomplete="off" placeholder="Optional"></label><label>Semester<input id="cterm" maxlength="30" list="termnames" autocomplete="off" placeholder="115-2"></label></div><datalist id="termnames"></datalist>
+  <p class="msg" role="status" hidden></p>
+  <div class="row"><button class="go">Save course</button><button type="button" class="link" id="cdel">Delete course</button></div>
+</form></dialog>
+<dialog id="termd" aria-labelledby="termh"><form id="termf" class="gap">
+  <div class="row"><h2 id="termh"></h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <p class="soft">Enter the first day of class once. After that the app counts the weeks by itself.</p>
+  <div class="two"><label>First day of class<input id="tstart" type="date"></label><label>Weeks of class<input id="tweeks" type="number" inputmode="numeric" min="1" max="30" required></label></div>
+  <p class="msg" role="status" hidden></p>
+  <div><button class="go">Save dates</button></div>
+</form></dialog>
+<dialog id="impd" aria-labelledby="imph"><form id="impf" class="gap">
+  <div class="row"><h2 id="imph">Import from iLearn</h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <p class="soft">Claude can read iLearn in your Chrome, or from screenshots you send. Every exam and task lands in its own course, and nothing you ticked is undone.</p>
+  <button type="button" id="cask">Copy request for Claude</button>
+  <label>Claude's answer<textarea id="imp" rows="4" required placeholder="Paste it here"></textarea></label>
+  <p class="msg" role="status" hidden></p>
+  <div class="chips"><button class="go">Import</button><button type="button" id="cfile">Choose a file</button></div>
+</form></dialog>
+<dialog id="exd" aria-labelledby="exh"><form id="exnamef" class="gap">
+  <div class="row"><h2 id="exh">Edit exercise</h2><button type="button" class="x" data-close="1" aria-label="Close">×</button></div>
+  <label>Name<input id="exname" maxlength="60" required autocomplete="off"></label>
+  <p class="soft">A new name also changes the workouts you logged. Taking it off the list keeps them as they are.</p>
+  <p class="msg" role="status" hidden></p>
+  <div class="row"><button class="go">Save</button><button type="button" class="link" id="exoff">Take off the list</button></div>
+</form></dialog>
+
+<div id="toast" class="row" role="status" hidden><span id="toastt"></span><button id="undo">Undo</button></div>
+
+<script src="courses.js"></script>
+<script src="logic.js"></script>
+<script src="store.js"></script>
+<script src="sync.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
